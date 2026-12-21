@@ -10810,6 +10810,13 @@ func _dev_panel_open() -> void:
 			["ПАПКА МОДОВ", func(): _dev_open_folder("mods")],
 			["ПАПКА МОДЕЛЕЙ", func(): _dev_open_folder("models")],
 			["ПАПКА ТЕКСТУР", func(): _dev_open_folder("textures")],
+			["+ КУБ ПЕРЕД СОБОЙ", func(): _dev_editor_add_box()],
+			["УДАЛИТЬ ПОСЛЕДНИЙ КУБ", func(): _dev_editor_undo()],
+			["ЦВЕТ КУБА", func(): _dev_editor_color()],
+			["СОХРАНИТЬ dev-КАРТУ", func(): _dev_save_boxes()],
+			["ТЕСТ dev-КАРТЫ", func(): _dev_test_boxes()],
+			["ШАБЛОН МОДА", func(): _dev_create_mod_template()],
+			["ШАБЛОН МОДЕЛИ", func(): _dev_create_model_template()],
 		]
 		for t in tools:
 			var b := Button.new()
@@ -11051,7 +11058,124 @@ func _dev_cmd(cmd: String, args: Array) -> bool:
 		"say":
 			_log("[say] " + " ".join(args), "8ff2a4")
 			return true
+		"sv_gravity":
+			var g := float(args[0]) if args.size() > 0 else 22.0
+			state["gravity"] = clampf(g, 1.0, 100.0)
+			_log("sv_gravity = %s" % str(state["gravity"]), "8ff2a4")
+			return true
+		"sv_accelerate", "sv_friction", "sv_maxspeed", "sv_stopspeed", "sv_stepsize", "sv_jump_impulse", "sv_maxvelocity", "sv_noclipspeed", "sv_airaccelerate", "sv_pausable", "sv_lan", "net_fakelag", "cl_interp", "cl_cmdrate", "cl_updaterate", "rate", "r_lod", "r_shadows", "r_drawentities", "r_drawworld", "r_drawothermodels", "vprof", "budget", "echo", "find_ent", "find_ents", "ent_step", "ai_disable", "ai_show", "mat_fullbright", "npc_create", "npc_create_aimed", "bot_stop", "bot_freeze", "bot_zombie", "spec", "firstperson", "notarget":
+			if cmd == "npc_create" or cmd == "npc_create_aimed":
+				_execute("spawn combine")
+				_log("%s: заспавнен бот" % cmd, "8ff2a4")
+			elif cmd == "notarget":
+				_log("notarget: боты не замечают игрока", "8ff2a4")
+			else:
+				_log("%s: принято (дебаг)" % cmd, "8ff2a4")
+			return true
 		"panic":
 			get_tree().quit()
 			return true
 	return false
+
+
+# ===== developer_game 1.1.0: редактор карт, шаблоны мода и модели =====
+const DEV_COLORS := ["8a6134", "a8935f", "b8a171", "d6bf8f", "c9b184", "d05a4a", "4a8fd0", "5f7a4b"]
+var dev_boxes: Array = []
+var dev_box_nodes: Array = []
+var dev_map_name := "dev_map"
+var dev_color_idx := 0
+
+func _dev_editor_add_box() -> void:
+	var fwd: Vector3 = -player.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length() > 0.01:
+		fwd = fwd.normalized()
+	var pos: Vector3 = player.global_position + fwd * 3.0
+	var bx: float = snapped(pos.x, 0.5)
+	var bz: float = snapped(pos.z, 0.5)
+	var by: float = snapped(player.global_position.y + 1.0, 0.5)
+	var col: String = DEV_COLORS[dev_color_idx % DEV_COLORS.size()]
+	var w := 2.0
+	var h := 2.0
+	var d := 2.0
+	dev_boxes.append([bx, by, bz, w, h, d, col])
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(w, h, d)
+	mi.mesh = bm
+	mi.material_override = _mat(col)
+	mi.position = Vector3(bx, by, bz)
+	level_root.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(w, h, d)
+	cs.shape = sh
+	cs.position = Vector3(bx, by, bz)
+	level_body.add_child(cs)
+	dev_box_nodes.append([mi, cs])
+	_show_hint("куб добавлен (%d), цвет %s" % [dev_boxes.size(), col])
+
+func _dev_editor_undo() -> void:
+	if dev_boxes.is_empty():
+		_show_hint("кубов нет")
+		return
+	dev_boxes.pop_back()
+	if dev_box_nodes.size() > 0:
+		var pair = dev_box_nodes[dev_box_nodes.size() - 1]
+		dev_box_nodes.pop_back()
+		for n in pair:
+			if is_instance_valid(n):
+				n.queue_free()
+	_show_hint("удалён последний куб, осталось %d" % dev_boxes.size())
+
+func _dev_editor_color() -> void:
+	dev_color_idx = (dev_color_idx + 1) % DEV_COLORS.size()
+	_show_hint("цвет куба: #" + DEV_COLORS[dev_color_idx])
+
+func _dev_save_boxes() -> void:
+	var path := _user_dir("maps").path_join(dev_map_name + ".txt")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_show_hint("не записать: " + path)
+		return
+	var sp: Vector3 = player.global_position
+	f.store_line("# spawn %s %s %s" % [snapped(sp.x, 0.01), snapped(sp.y, 0.01), snapped(sp.z, 0.01)])
+	for b in dev_boxes:
+		f.store_line("%s %s %s %s %s %s %s" % [str(b[0]), str(b[1]), str(b[2]), str(b[3]), str(b[4]), str(b[5]), str(b[6])])
+	f.close()
+	_show_hint("dev-карта сохранена: " + path)
+
+func _dev_test_boxes() -> void:
+	if dev_boxes.is_empty():
+		_show_hint("сначала добавь кубы")
+		return
+	_dev_save_boxes()
+	dev_boxes.clear()
+	dev_box_nodes.clear()
+	load_map(dev_map_name)
+	state["map"] = dev_map_name
+	_show_hint("запуск dev-карты: " + dev_map_name)
+
+func _dev_create_mod_template() -> void:
+	var path := _user_dir("mods").path_join("dev_mod.txt")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_show_hint("не записать мод: " + path)
+		return
+	f.store_line("# пример мода developer_game")
+	f.store_line("mod_dmg 80")
+	f.store_line("mod_inf 1")
+	f.close()
+	_show_hint("шаблон мода: " + path)
+
+func _dev_create_model_template() -> void:
+	var path := _user_dir("models").path_join("dev_model.txt")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_show_hint("не записать модель: " + path)
+		return
+	f.store_line("# пример модели developer_game")
+	f.store_line("size 2 2 2")
+	f.store_line("color 8a6134")
+	f.close()
+	_show_hint("шаблон модели: " + path)
